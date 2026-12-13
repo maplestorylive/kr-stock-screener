@@ -1,0 +1,29 @@
+name: Daily KR Stock Screener to Google Sheets
+
+on:
+  schedule:
+    # 월~금 한국시간 16:30 (UTC 07:30 / EST 02:30) 자동 실행
+    - cron: '30 7 * * 1-5'
+  workflow_dispatch: # 수동 즉시 테스트 버튼 활성화
+
+jobs:
+  run-screener:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install pykrx pandas requests gspread google-auth
+
+      - name: Run stock screener
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          GCP_SERVICE_ACCOUNT_JSON: ${{ secrets.GCP_SERVICE_ACCOUNT_JSON }}
+        run: python screener.py
