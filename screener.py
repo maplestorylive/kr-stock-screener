@@ -12,6 +12,7 @@ DART_API_KEY = os.environ.get("DART_API_KEY", "")
 GCP_SA_JSON = os.environ.get("GCP_SERVICE_ACCOUNT_JSON", "")
 SHEET_NAME = "주식_스크리닝_DB"
 TRACK_SHEET_NAME = "추천이력_트래킹"
+HOLDINGS_SHEET_NAME = "내_보유종목"
 
 
 def get_recent_trading_days(count=220):
@@ -89,7 +90,6 @@ def update_tracking_sheet(sh, today, new_picks_df):
     existing_records = ws_track.get_all_records()
     df_track = pd.DataFrame(existing_records, columns=track_cols) if existing_records else pd.DataFrame(columns=track_cols)
 
-    # 1. 기존 추적 종목 상태 업데이트 (최근 30건 이내 활성 종목 점검)
     if not df_track.empty:
         for idx, row in df_track.iterrows():
             status = str(row.get("상태", ""))
@@ -130,7 +130,6 @@ def update_tracking_sheet(sh, today, new_picks_df):
             except Exception:
                 continue
 
-    # 2. 당일 그룹1·그룹2 각 상위 3종목 신규 등록 (동일 추천일·종목코드 중복 방지)
     if not new_picks_df.empty:
         top_g1 = new_picks_df[new_picks_df["구분"] == "그룹1_정석추세형"].head(3)
         top_g2 = new_picks_df[new_picks_df["구분"] == "그룹2_순환매기대형"].head(3)
@@ -174,6 +173,68 @@ def update_tracking_sheet(sh, today, new_picks_df):
         ws_track.update([track_cols])
 
     print(f"추적 시트 '{TRACK_SHEET_NAME}' 업데이트 완료! (총 {len(df_track)}건)")
+
+
+def update_holdings_sheet(sh, today):
+    """'내_보유종목' 탭의 현재가(F열), 상태(L열), 메모(M열)를 최신 종가 기준으로 갱신 (수식 보존)"""
+    try:
+        ws_hold = sh.worksheet(HOLDINGS_SHEET_NAME)
+    except gspread.WorksheetNotFound:
+        print(f"'{HOLDINGS_SHEET_NAME}' 탭이 없어 스킵합니다.")
+        return
+
+    records = ws_hold.get_all_records()
+    if not records:
+        print(f"'{HOLDINGS_SHEET_NAME}' 탭에 등록된 보유 종목이 없습니다.")
+        return
+
+    start_d = (datetime.strptime(today, "%Y%m%d") - timedelta(days=10)).strftime("%Y%m%d")
+
+    for row_idx, row in enumerate(records, start=2):
+        raw_code = str(row.get("종목코드", "")).strip()
+        if not raw_code:
+            continue
+        ticker = raw_code.zfill(6)
+
+        try:
+            avg_price = float(str(row.get("평단가", 0)).replace(",", "") or 0)
+            stop_price = float(str(row.get("손절기준가", 0)).replace(",", "") or 0)
+            tp1_price = float(str(row.get("1차익절가", 0)).replace(",", "") or 0)
+            tp2_price = float(str(row.get("2차익절가", 0)).replace(",", "") or 0)
+
+            df_p = stock.get_market_ohlcv(start_d, today, ticker)
+            if df_p is None or df_p.empty:
+                continue
+
+            close_now = int(round(float(df_p["종가"].iloc[-1])))
+            high_now = int(round(float(df_p["고가"].iloc[-1])))
+            ret_pct = round((close_now - avg_price) / avg_price * 100, 2) if avg_price > 0 else 0.0
+
+            if stop_price > 0 and close_now <= stop_price:
+                status = "손절선 이탈(경고)"
+            elif tp2_price > 0 and (close_now >= tp2_price or high_now >= tp2_price):
+                status = "2차 익절 도달"
+            elif tp1_price > 0 and (close_now >= tp1_price or high_now >= tp1_price):
+                status = "1차 익절 도달(50% 분할)"
+            elif stop_price > 0 and close_now <= stop_price * 1.03:
+                status = "손절선 근접(-3% 이내)"
+            elif close_now > avg_price:
+                status = "수익권(트레일링구간)"
+            else:
+                status = "보유중(관찰)"
+
+            formatted_date = f"{today[:4]}-{today[4:6]}-{today[6:]}"
+            memo = f"{formatted_date} 종가 {close_now:,}원 기준 ({ret_pct:+.2f}%) / 손절선 {int(stop_price):,}원 · 1차익절 {int(tp1_price):,}원"
+
+            # F열(현재가)과 L~M열(상태, 메모)만 부분 업데이트하여 E/G/H열 시트 수식 보존
+            ws_hold.update_acell(f"F{row_idx}", close_now)
+            ws_hold.update(f"L{row_idx}:M{row_idx}", [[status, memo]])
+            time.sleep(0.05)
+        except Exception as e:
+            print(f"보유종목({ticker}) 업데이트 오류: {e}")
+            continue
+
+    print(f"보유종목 시트 '{HOLDINGS_SHEET_NAME}' 업데이트 완료!")
 
 
 def screen_stocks():
@@ -248,7 +309,6 @@ def screen_stocks():
         if not (-25.0 <= pullback_pct <= 0.0 and vol_dry_ratio <= 50.0 and is_clean_candle):
             continue
 
-        # 실전 손절 기준가: 15일 저점과 현재가 -8% 중 더 높은 가격 적용 (과도한 손절폭 방어)
         effective_stop = max(low_15, close_now * 0.92)
 
         try:
@@ -327,8 +387,8 @@ def screen_stocks():
 
     print(f"구글 시트 '{SHEET_NAME}' 업데이트 완료! (총 {len(final_df)}종목)")
 
-    # 추천 이력 및 손절선 이탈/근접 트래킹 시트 업데이트
     update_tracking_sheet(sh, today, final_df)
+    update_holdings_sheet(sh, today)
 
 
 if __name__ == "__main__":
