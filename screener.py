@@ -15,8 +15,10 @@ SHEET_NAME = "주식_스크리닝_DB"
 
 def get_recent_trading_days(count=220):
     end_dt = datetime.now()
-    start_dt = end_dt - timedelta(days=int(count * 1.6))
-    df = stock.get_index_ohlcv(start_dt.strftime("%Y%m%d"), end_dt.strftime("%Y%m%d"), "1001")
+    start_dt = end_dt - timedelta(days=int(count * 1.8))
+    # 코스피 대표 종목(삼성전자 005930) 일봉 기준으로 실제 거래일 목록 확보 (주말·휴장일 안전)
+    df = stock.get_market_ohlcv(start_dt.strftime("%Y%m%d"), end_dt.strftime("%Y%m%d"), "005930")
+    df = df[df["거래량"] > 0]
     return [d.strftime("%Y%m%d") for d in df.index[-count:]]
 
 def check_dart_overhang(stock_code, bgn_de):
