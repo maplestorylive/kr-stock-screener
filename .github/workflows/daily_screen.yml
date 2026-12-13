@@ -4,7 +4,7 @@ on:
   schedule:
     # 월~금 한국시간 16:30 (UTC 07:30 / EST 02:30) 자동 실행
     - cron: '30 7 * * 1-5'
-  workflow_dispatch: # 수동 즉시 테스트 버튼 활성화
+  workflow_dispatch:
 
 jobs:
   run-screener:
@@ -26,4 +26,6 @@ jobs:
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
           GCP_SERVICE_ACCOUNT_JSON: ${{ secrets.GCP_SERVICE_ACCOUNT_JSON }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
         run: python screener.py
